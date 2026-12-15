@@ -150,8 +150,6 @@ class ArchiveIdentityTests(unittest.TestCase):
                     archive_version(root, folder.name)
             self.assertEqual((folder / "Source/main.py").read_text(), "print(1)")
 
-if __name__ == "__main__":
-    unittest.main()
 
 class RecoveryTests(unittest.TestCase):
     def test_conflict_preflight(self):
@@ -185,7 +183,11 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(names=names), tempfile.TemporaryDirectory() as temp:
                 root=Path(temp)
                 with zipfile.ZipFile(root/'bad.zip','w') as archive:
-                    for name in names: archive.writestr(name,'text')
+                    for name in names:
+                        # Keep a raw backslash in this fixture, including on Windows.
+                        entry = zipfile.ZipInfo(name)
+                        entry.filename = name
+                        archive.writestr(entry, 'text')
                 with self.assertRaises(ValueError): extract_archive(root/'bad.zip',root/'out')
                 self.assertFalse((root/'out').exists())
 
@@ -313,3 +315,7 @@ class ExportPrivacyTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         export_project(root)
             self.assertFalse((root / '.concatcode').exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

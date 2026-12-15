@@ -195,6 +195,8 @@ def extract_archive(archive, destination):
         members = zipped.infolist()
         for info in members:
             name=info.filename
+            if info.orig_filename != name:
+                raise ValueError('Ambiguous archive path')
             parts=name.rstrip('/').split('/')
             mode = (info.external_attr >> 16) & 0o170000
             if (not name or name.startswith('/') or '\\' in name

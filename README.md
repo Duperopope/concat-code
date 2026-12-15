@@ -1,38 +1,75 @@
 # ConcatCode
 
-Exportez les sources d’un projet dans un fichier texte et une archive ZIP, avec les chemins relatifs préservés. Tout le traitement reste sur votre machine.
+Rassemblez les fichiers source d’un projet dans un texte lisible et une archive ZIP. ConcatCode conserve les chemins relatifs. Le traitement reste sur votre machine.
 
-## Installation et utilisation
+**Version 1.1.0** · [Téléchargements](https://github.com/Duperopope/concat-code/releases/latest) · [Contrôles automatisés](https://github.com/Duperopope/concat-code/actions/workflows/test.yml)
 
-Python 3.10 ou plus récent suffit pour la ligne de commande. [Télécharger les sources au format ZIP](https://github.com/Duperopope/concat-code/archive/refs/heads/main.zip). Décompressez l’archive, ouvrez le dossier obtenu dans un terminal et lancez la commande suivante. Remplacez le chemin par celui du projet à exporter.
+## Exporter un dossier
+
+Utilisez Python 3.10 ou plus récent. Téléchargez [ConcatCode.pyz](https://github.com/Duperopope/concat-code/releases/download/v1.1.0/ConcatCode.pyz), ouvrez un terminal à côté du fichier et remplacez le chemin de l’exemple par celui de votre projet.
 
 ```sh
-python Concatcode.py /chemin/vers/le/projet
+python ConcatCode.pyz "chemin/vers/mon projet"
 ```
 
-La commande affiche les chemins du fichier `concat.txt`, de l’archive `sources.zip` et de la copie `Source`. Ils sont créés dans `.concatcode/version_...` à l’intérieur du projet choisi. Deux fichiers portant le même nom dans des dossiers différents restent distincts. Un nouvel export crée une nouvelle version.
+Sous Windows, vous pouvez remplacer `python` par `py`. Sous Linux, utilisez `python3` si nécessaire. Un projet avec des règles Git nécessite [Git](https://git-scm.com/downloads) et une copie de travail utilisable. La commande fonctionne sans bibliothèque Python supplémentaire.
 
-L’export accepte les sources textuelles UTF-8 usuelles. Il exclut les dossiers cachés, Git, les dépendances, les compilations, les exports précédents, les liens symboliques et les fichiers dont le nom contient `secret`, `credential`, `password` ou `private_key`. Les fichiers `.env` sont exclus. Cette sélection ne détecte pas les secrets écrits dans un fichier source ordinaire. Relisez le texte avant de le partager. L’archive contient exactement les sources sélectionnées et ne constitue pas une sauvegarde complète du projet. Les règles `.gitignore` personnalisées ne sont pas interprétées.
+Un dossier daté est créé dans `.concatcode/` à la racine du projet. Les chemins complets sont indiqués en sortie au format JSON.
 
-## Interface graphique facultative
+| Résultat | Utilisation |
+| --- | --- |
+| `concat.txt` | Lire les fichiers à la suite, avec leur chemin d’origine |
+| `sources.zip` | Transférer les sources sélectionnées en conservant les sous-dossiers |
+| `Source/` | Consulter ou restaurer la copie locale de cette version |
+
+## Utiliser l’interface
+
+![Fenêtre ConcatCode avec le sélecteur de dossier, l’export et les commandes de gestion des versions](docs/concatcode.png)
+
+Téléchargez le [paquet Python](https://github.com/Duperopope/concat-code/releases/download/v1.1.0/concatcode-1.1.0-py3-none-any.whl). Ouvrez un terminal dans le dossier du téléchargement. La première installation graphique télécharge PyQt5 dans un environnement isolé.
+
+### Windows PowerShell
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\python.exe -m pip install ".\concatcode-1.1.0-py3-none-any.whl[gui]"
+.\.venv\Scripts\concatcode-gui.exe
+```
+
+### Linux
 
 ```sh
-python -m venv .venv
-# Activez cet environnement selon votre système.
+python3 -m venv .venv
+.venv/bin/python -m pip install "./concatcode-1.1.0-py3-none-any.whl[gui]"
+.venv/bin/concatcode-gui
+```
+
+Pour les ouvertures suivantes, seule la dernière commande est nécessaire. Le paquet installe également la commande `concatcode`. Sans l’option `[gui]`, seule la ligne de commande est utilisable.
+
+L’interface suit la langue du système, en français ou en anglais. Choisissez un dossier avec **Ctrl+O** ou **Choisir**, puis **Exporter les sources**. Le bouton **Ouvrir le dossier du résultat** donne directement accès à l’export. Utilisez Tab et Maj+Tab pour vous déplacer, Espace pour activer un bouton et Échap pour fermer un sélecteur.
+
+- **Archiver** remplace une version locale par un ZIP dans `.concatcode/Archived_Versions/` après confirmation et vérification de son contenu.
+- **Importer un ZIP** ajoute une version disponible sans remplacer les fichiers du projet. Les archives de versions antérieures non marquées doivent conserver leur nom `version_*.zip`.
+- **Restaurer** remplace uniquement les fichiers correspondants après confirmation. Toute destination incompatible bloque la restauration. En cas d’erreur d’écriture, l’outil tente de remettre les fichiers d’origine et indique le dossier de secours si cette récupération échoue. Évitez les écritures concurrentes.
+
+## Avant de partager un export
+
+L’outil retient une sélection de fichiers source UTF-8. Il ignore notamment les dossiers cachés, les dépendances courantes, les compilations, les liens symboliques, les fichiers cachés et certains noms évoquant des secrets. Dans un dépôt Git, les règles d’exclusion s’appliquent aussi aux fichiers déjà suivis. Si des règles sont présentes et que Git ne peut pas les vérifier, l’export s’arrête. Pour un projet extrait d’un ZIP avec un fichier `.gitignore`, utilisez de préférence un clone Git.
+
+**Relisez toujours les fichiers avant envoi.** Un secret ou une donnée personnelle peut se trouver dans un fichier autorisé. Conservez une sauvegarde indépendante du projet. L’export exclut certains fichiers et une panne de courant peut interrompre une restauration. N’importez que des archives de confiance, après vérification de l’espace disponible.
+
+## Vérifier et reconstruire
+
+Depuis les sources, utilisez `python Concatcode.py` pour ouvrir l’interface avec PyQt5 installé, ou `python Concatcode.py mon-dossier` pour exporter directement.
+
+```sh
 python -m pip install PyQt5==5.15.11
-python Concatcode.py
-```
-
-Choisissez le dossier du projet avec « Choose project ». Le chemin reste affiché. Vous pouvez changer de dossier à tout moment. Annuler la sélection conserve le dossier précédent. Elle permet de sauvegarder, restaurer, archiver et extraire des versions. Une restauration demande confirmation avant de remplacer les fichiers correspondants, conserve les autres fichiers et respecte les sous-dossiers. Les archives avec des chemins sortant du dossier de destination sont refusées. Une archive de version ou un fichier `sources.zip` extrait depuis l’interface réapparaît dans la liste des versions restaurables. Un export qui contient son propre sous-dossier `Source/` conserve ce sous-dossier et ses fichiers voisins après réimportation. L’archivage vérifie les empreintes des fichiers et la présence des dossiers vides avant de retirer la version d’origine. Un dossier illisible interrompt l’opération. Les anciennes archives non marquées de versions doivent conserver leur nom `version_*.zip`. Les dossiers de stockage symboliques sont refusés et les fichiers non ordinaires sont ignorés.
-
-## Vérification
-
-```sh
 python -m unittest discover -s tests -v
+python tools/build_release.py --output release-artifacts
 ```
 
-Avec PyQt5 installé, les tests graphiques utilisent Qt hors écran et ne montrent aucune fenêtre sur le bureau. Ils vérifient la sauvegarde, l’archivage, la réimportation, la restauration et l’annulation du sélecteur.
+Le dossier de sortie doit être neuf. Avec `CONCAT_TEST_DISTRIBUTION=1`, la suite construit les deux paquets et teste l’installation dans un environnement temporaire. Les tests graphiques utilisent Qt hors écran. Certains contrôles de permissions et de fichiers spéciaux sont spécifiques aux systèmes POSIX. Le fichier `SHA256SUMS` joint à la version permet de vérifier les téléchargements.
 
-Les tests utilisent des projets temporaires et couvrent la commande réelle, les exclusions, les noms identiques, la restauration et les chemins d’archive malveillants. Les archives ZIP de la branche principale excluent les anciens exécutables, les dossiers de compilation et le journal d’erreurs. La compilation Windows historique du dépôt dans `dist/` et les anciennes releases précèdent ces corrections et ne doivent pas être utilisées pour ces garanties. Cette version est distribuée sous forme de sources Python. Aucune nouvelle compilation Windows n’a été validée.
+La version 1.1.0 est distribuée en Python. L’exécutable Windows historique et la publication de 2024 précèdent ces corrections. Les archives de sources récentes excluent les anciens exécutables et journaux.
 
-[Profil de Samir Medjaher](https://duperopope.github.io/SamirMedjaher/) · [Contact](https://duperopope.github.io/SamirMedjaher/contact.html)
+[Licence MIT](LICENSE) · [Profil de Samir Medjaher](https://duperopope.github.io/SamirMedjaher/) · [Contact](https://duperopope.github.io/SamirMedjaher/contact.html)
