@@ -1,10 +1,7 @@
 import sys
 import os
-import shutil
-import zipfile
-import logging
 from pathlib import Path
-from concat_core import export_project, restore_project, extract_archive, archive_version, import_version, project_store, version_source
+from concat_core import export_project, restore_project, archive_version, import_version, project_store, version_source
 
 # The documented command-line export works without Qt.
 if __name__ == "__main__" and len(sys.argv) > 1:
@@ -12,21 +9,13 @@ if __name__ == "__main__" and len(sys.argv) > 1:
     main()
     sys.exit(0)
 
-from datetime import datetime
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QPushButton, QLabel, QComboBox,
     QMessageBox, QFileDialog, QWidget, QVBoxLayout, QDialog,
-    QDialogButtonBox, QHBoxLayout
+    QDialogButtonBox, QLineEdit
 )
 from PyQt5.QtCore import Qt
 
-# Configure logging
-logging.basicConfig(
-    filename='error.log',
-    level=logging.ERROR,
-    format='%(asctime)s - %(levelname)s - %(message)s',
-    datefmt='%Y-%m-%d %H:%M:%S'
-)
 
 class SelectionCancelled(Exception):
     pass
@@ -76,9 +65,16 @@ class VersionManagerApp(QMainWindow):
         self.project_dir = None
         self.init_ui()
 
+    def select_project(self):
+        chosen = QFileDialog.getExistingDirectory(self, "Choose project directory", self.project_dir or "")
+        if chosen:
+            self.project_dir = chosen
+            self.project_path.setText(chosen)
+            self.project_path.setToolTip(chosen)
+
     def choose_project(self):
         if not self.project_dir:
-            self.project_dir = QFileDialog.getExistingDirectory(self, "Choose project directory")
+            self.select_project()
         if not self.project_dir:
             raise SelectionCancelled()
         return Path(self.project_dir)
@@ -88,20 +84,24 @@ class VersionManagerApp(QMainWindow):
         Initialize the user interface components.
         """
         # Set the window title and size
-        self.setWindowTitle('Project Version Manager')
-        self.setGeometry(200, 200, 500, 400)
+        self.setWindowTitle('ConcatCode')
+        self.resize(510, 435)
 
         # General style using QSS (similar to CSS)
         self.setStyleSheet("""
             QMainWindow {
-                background-color: #1b2a38;
+                background-color: #0b2427;
             }
             QPushButton {
-                background-color: #517fa4;
+                background-color: #26595b;
+                border: 2px solid transparent;
                 color: white;
                 padding: 10px;
                 border-radius: 5px;
                 font-size: 14px;
+            }
+            QPushButton:focus {
+                border-color: #a4ead1;
             }
             QPushButton:hover {
                 background-color: #243949;
@@ -126,11 +126,20 @@ class VersionManagerApp(QMainWindow):
         self.main_widget.setLayout(self.layout)
 
         # Add a title label
-        self.title_label = QLabel('Project Version Manager', self)
+        self.title_label = QLabel('ConcatCode', self)
         self.title_label.setAlignment(Qt.AlignCenter)
         self.layout.addWidget(self.title_label)
 
-        # Add buttons for different actions
+        self.project_btn = QPushButton("Choose &project…", self)
+        self.project_btn.clicked.connect(self.select_project)
+        self.layout.addWidget(self.project_btn)
+        self.project_path = QLineEdit(self)
+        self.project_path.setReadOnly(True)
+        self.project_path.setAccessibleName("Current project folder")
+        self.project_path.setPlaceholderText("Select a folder to manage its source files")
+        self.project_path.setStyleSheet("background: #f9f8f3; color: #0b2427; padding: 6px;")
+        self.layout.addWidget(self.project_path)
+
         self.save_btn = QPushButton('Save Version', self)
         self.save_btn.clicked.connect(self.save_version)
         self.layout.addWidget(self.save_btn)
@@ -148,50 +157,11 @@ class VersionManagerApp(QMainWindow):
         self.layout.addWidget(self.extract_btn)
 
     def show_error_dialog(self, title, message):
-        """
-        Utility method to show an error dialog with options to open the log file.
-
-        Parameters:
-            title (str): The title of the error dialog.
-            message (str): The main error message.
-        """
-        # Log the detailed error with traceback
-        logging.error(message)
-
-        # Get absolute path to error.log
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        log_file_path = os.path.join(script_dir, 'error.log')
-
-        # Create a critical message box
-        msg_box = QMessageBox(self)
-        msg_box.setIcon(QMessageBox.Critical)
-        msg_box.setWindowTitle(title)
-        msg_box.setText(message)
-        msg_box.setInformativeText(f"Please check the error log here:\n{log_file_path}")
-
-        # Add buttons
-        open_log_btn = msg_box.addButton('Open Log', QMessageBox.AcceptRole)
-        close_btn = msg_box.addButton('Close', QMessageBox.RejectRole)
-
-        # Execute the message box
-        msg_box.exec_()
-
-        # Handle button clicks
-        if msg_box.clickedButton() == open_log_btn:
-            try:
-                if sys.platform.startswith('darwin'):
-                    os.system(f'open "{log_file_path}"')
-                elif os.name == 'nt':
-                    os.startfile(log_file_path)
-                elif os.name == 'posix':
-                    os.system(f'xdg-open "{log_file_path}"')
-            except Exception as open_e:
-                logging.error("Failed to open error log.", exc_info=True)
-                QMessageBox.critical(
-                    self,
-                    'Log Open Error',
-                    f'Failed to open the error log file:\n{str(open_e)}'
-                )
+        # Do not persist project paths or errors in an unrelated working directory.
+        box = QMessageBox(QMessageBox.Critical, title, "", QMessageBox.Ok, self)
+        box.setTextFormat(Qt.PlainText)
+        box.setText(message)
+        box.exec_()
 
     def show_success_dialog(self, title, message, details=None):
         """
@@ -206,6 +176,7 @@ class VersionManagerApp(QMainWindow):
         msg_box = QMessageBox(self)
         msg_box.setIcon(QMessageBox.Information)
         msg_box.setWindowTitle(title)
+        msg_box.setTextFormat(Qt.PlainText)
         msg_box.setText(message)
 
         if details:
@@ -220,7 +191,7 @@ class VersionManagerApp(QMainWindow):
         """
         try:
             version_info = self.concat_files_to_txt()
-            success_message = 'New version saved successfully.'
+            success_message = f"Exported {version_info['files']} source files. Review the export before sharing."
             details = (
                 f"Version: {version_info['version']}\n"
                 f"Date: {version_info['datetime']}\n"
@@ -249,7 +220,11 @@ class VersionManagerApp(QMainWindow):
             dialog = VersionSelectionDialog(versions, "Restore", self)
             selected_version = dialog.get_selected_version()
             if selected_version:
-                answer = QMessageBox.question(self, 'Confirm restore', 'Overwrite matching source files in the selected project?', QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                answer = QMessageBox.question(
+                    self, 'Confirm restore',
+                    f'Overwrite matching source files in this folder?\n{self.project_dir}\n\nVersion: {selected_version}',
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No
+                )
                 if answer != QMessageBox.Yes:
                     return
                 self.perform_restore(selected_version)
@@ -328,7 +303,7 @@ class VersionManagerApp(QMainWindow):
                 versions.append(folder)
             except ValueError:
                 continue
-        return versions
+        return sorted(versions, reverse=True)
 
     def concat_files_to_txt(self):
         """
@@ -339,30 +314,6 @@ class VersionManagerApp(QMainWindow):
             dict: Information about the saved version.
         """
         return export_project(self.choose_project())
-
-    def get_next_version(self, script_dir):
-        """
-        Function to get the next available version number.
-
-        Parameters:
-            script_dir (str): The directory where the script is located.
-
-        Returns:
-            str: The next version number as a string.
-        """
-        version_folders = [folder for folder in os.listdir(script_dir) if folder.startswith('version_')]
-        versions = []
-        for folder in version_folders:
-            try:
-                # Extract the version number from the folder name
-                version_str = folder.split('_')[1]
-                versions.append(float(version_str))
-            except (IndexError, ValueError):
-                continue
-
-        if not versions:
-            return "0.01"
-        return f"{max(versions) + 0.01:.2f}"
 
     def perform_restore(self, version):
         """

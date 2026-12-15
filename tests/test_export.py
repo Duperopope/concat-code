@@ -48,7 +48,6 @@ class ExportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 restore_project(root,Path(info['version_folder']).name)
 
-if __name__=='__main__': unittest.main()
 
 class StorageTests(unittest.TestCase):
     def test_symbolic_storage_and_fifo(self):
@@ -130,3 +129,20 @@ class ArchiveIdentityTests(unittest.TestCase):
             (folder/'unexpected').symlink_to(root)
             with self.assertRaises(ValueError): archive_version(root,folder.name)
             self.assertTrue(folder.is_dir())
+
+    def test_incomplete_scan_keeps_the_saved_version(self):
+        from unittest.mock import patch
+        from concat_core import archive_version
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "main.py").write_text("print(1)")
+            folder = Path(export_project(root)["version_folder"])
+            def unreadable(path, onerror):
+                onerror(PermissionError("directory unreadable"))
+            with patch("concat_core.os.walk", side_effect=unreadable):
+                with self.assertRaises(PermissionError):
+                    archive_version(root, folder.name)
+            self.assertEqual((folder / "Source/main.py").read_text(), "print(1)")
+
+if __name__ == "__main__":
+    unittest.main()

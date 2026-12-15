@@ -1,6 +1,7 @@
 """Local source exports. Review contents before sharing."""
 from pathlib import Path
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -33,11 +34,15 @@ def version_source(project, version):
         raise ValueError('Version has no Source folder')
     return folder
 
+def fail_on_read_error(error):
+    # Never present an incomplete directory scan as a successful backup.
+    raise error
+
 def source_files(root):
     root = Path(root).resolve(strict=True)
     if not root.is_dir():
         raise ValueError('Project must be a directory')
-    for folder, dirs, names in os.walk(root):
+    for folder, dirs, names in os.walk(root, onerror=fail_on_read_error):
         dirs[:] = sorted(d for d in dirs if d not in EXCLUDED and not d.startswith(('.', 'version_')) and not (Path(folder)/d).is_symlink())
         for name in sorted(names):
             path = Path(folder)/name
@@ -116,27 +121,41 @@ def archive_version(project, version):
     archive_dir.mkdir(exist_ok=True)
     archive = archive_dir/(version+'.zip')
     reject_links(archive)
-    # Archive every saved artifact, preserving empty directories as well.
+    # Verify the full saved version, including empty directories. Stream the
+    # contents so large projects need only one buffer per file.
+    def digest(stream):
+        result = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            result.update(block)
+        return result.digest()
+
     def snapshot():
         entries = {}
-        for path in sorted(folder.rglob('*')):
-            mode = path.lstat().st_mode
-            relative = path.relative_to(folder).as_posix()
-            if stat.S_ISDIR(mode):
-                entries[relative+'/'] = b''
-            elif stat.S_ISREG(mode):
-                entries[relative] = path.read_bytes()
-            else:
-                raise ValueError('Version contains a non-ordinary file; kept unchanged')
+        for parent, directories, files in os.walk(folder, onerror=fail_on_read_error):
+            for name in sorted(directories + files):
+                path = Path(parent) / name
+                mode = path.lstat().st_mode
+                relative = path.relative_to(folder).as_posix()
+                if stat.S_ISDIR(mode):
+                    entries[relative + '/'] = None
+                elif stat.S_ISREG(mode):
+                    with path.open('rb') as stream:
+                        entries[relative] = digest(stream)
+                else:
+                    raise ValueError('Version contains a non-ordinary file; kept unchanged')
         return entries
+
     original = snapshot()
     with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED) as zipped:
         zipped.comment = b'ConcatCode:version:1'
-        for name, data in original.items():
-            zipped.writestr(name, data)
+        for name in original:
+            zipped.write(folder / name, name)
     with zipfile.ZipFile(archive) as zipped:
-        restored = {info.filename: zipped.read(info) for info in zipped.infolist()}
-        if zipped.testzip() is not None or restored != original or snapshot() != original:
+        restored = {}
+        for entry in zipped.infolist():
+            with zipped.open(entry) as stream:
+                restored[entry.filename] = None if entry.is_dir() else digest(stream)
+        if restored != original or snapshot() != original:
             raise ValueError('Archive differs from version; original kept unchanged')
     shutil.rmtree(folder)
     return archive

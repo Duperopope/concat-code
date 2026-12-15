@@ -1,2 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Downloadable source snapshots exclude historic builds and workstation logs.
+/build export-ignore
+/dist export-ignore
+/error.log export-ignore
+/.github export-ignore
