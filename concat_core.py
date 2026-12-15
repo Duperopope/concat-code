@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import stat
+import subprocess
 import zipfile
 from datetime import datetime
 
@@ -55,6 +56,7 @@ def source_files(root):
 def export_project(project):
     root = Path(project).resolve(strict=True)
     files = list(source_files(root))
+    files = exportable_git_files(root, files)
     store = project_store(root)
     version = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
     folder = Path(tempfile.mkdtemp(prefix='version_'+version+'_', dir=store))
@@ -78,6 +80,7 @@ def export_project(project):
                 dest = source/relative
                 dest.parent.mkdir(parents=True,exist_ok=True)
                 dest.write_bytes(data)
+                shutil.copymode(path, dest)
                 out.write('\n// File: '+relative.as_posix()+'\n'+content+'\n')
                 zipped.writestr(relative.as_posix(),data)
                 count += 1
@@ -85,6 +88,49 @@ def export_project(project):
     except Exception:
         shutil.rmtree(folder)
         raise
+
+def exportable_git_files(root, files):
+    """Apply Git's own ignore rules only to a new export, never a saved version.
+
+    Ignored tracked files are excluded too: a force-add must not accidentally
+    disclose material the project's current ignore rules mark as private.
+    Without Git we refuse repositories or applicable .gitignore files, rather
+    than approximate Git's negation, nesting and global exclusion semantics.
+    Ordinary directories without ignore rules keep the usual export behavior.
+    """
+    parents = {root, *root.parents}
+    for path in files:
+        parents.update(path.parents)
+    has_repository = any((p / '.git').exists() for p in parents)
+    has_rules = any((p / '.gitignore').exists() for p in parents)
+    git = shutil.which('git')
+    if not git:
+        if has_repository or has_rules:
+            raise ValueError('Git is required to respect project exclusions; export cancelled')
+        return files
+    # Environment overrides must not redirect this read-only check to another
+    # repository or replace its configuration. No hooks or project scripts run.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    def run(*args, data=None):
+        try:
+            return subprocess.run([git, '-C', str(root), *args], input=data,
+                                  capture_output=True, env=env, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise ValueError('Git exclusion check failed; export cancelled') from error
+    repo = run('rev-parse', '--is-inside-work-tree')
+    if repo.returncode or repo.stdout.strip() != b'true':
+        if has_repository or has_rules:
+            raise ValueError('Cannot evaluate project exclusions outside a usable Git worktree; export cancelled')
+        return files
+    if not files:
+        return files
+    names = [os.fsencode(p.relative_to(root).as_posix()) for p in files]
+    result = run('check-ignore', '--no-index', '-z', '--stdin',
+                 data=b'\0'.join(names) + b'\0')
+    if result.returncode not in (0, 1):
+        raise ValueError('Git exclusion check failed; export cancelled')
+    ignored = set(result.stdout.split(b'\0'))
+    return [p for p, name in zip(files, names) if name not in ignored]
 
 def restore_project(project, version):
     root=Path(project).resolve(strict=True)
@@ -110,9 +156,10 @@ def restore_project(project, version):
     try:
         for index, (path, target) in enumerate(copies):
             staged = transaction/('new_'+str(index))
-            shutil.copyfile(path, staged)
+            shutil.copy2(path, staged)
             if target.exists():
-                shutil.copyfile(target, transaction/('old_'+str(index)))
+                shutil.copy2(target, transaction/('old_'+str(index)))
+                shutil.copymode(target, staged)
         for index, (path, target) in enumerate(copies):
             missing = []
             parent = target.parent
@@ -124,7 +171,7 @@ def restore_project(project, version):
                 created_dirs.append(parent)
             os.replace(transaction/('new_'+str(index)), target)
             changed.append((index, target))
-    except Exception as error:
+    except BaseException as error:
         try:
             for index, target in reversed(changed):
                 backup = transaction/('old_'+str(index))
@@ -134,7 +181,7 @@ def restore_project(project, version):
                     target.unlink()
             for parent in reversed(created_dirs):
                 parent.rmdir()
-        except Exception as rollback_error:
+        except BaseException as rollback_error:
             raise RuntimeError(f'Restore failed; recovery files retained at {transaction}') from rollback_error
         shutil.rmtree(transaction)
         raise error

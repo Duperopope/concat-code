@@ -12,7 +12,7 @@ class ExportTests(unittest.TestCase):
     def test_roundtrip(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
-            for name,text in {'a/main.py':'print(1)','b/main.py':'print(2)','.env':'TOKEN=private','node_modules/lib.js':'excluded','.git/config':'excluded','secrets.py':'excluded'}.items():
+            for name,text in {'a/main.py':'print(1)','b/main.py':'print(2)','.env':'TOKEN=private','node_modules/lib.js':'excluded','.hg/config':'excluded','secrets.py':'excluded'}.items():
                 file=root/name
                 file.parent.mkdir(parents=True,exist_ok=True)
                 file.write_text(text)
@@ -188,3 +188,128 @@ class RecoveryTests(unittest.TestCase):
                     for name in names: archive.writestr(name,'text')
                 with self.assertRaises(ValueError): extract_archive(root/'bad.zip',root/'out')
                 self.assertFalse((root/'out').exists())
+
+
+class ExportPrivacyTests(unittest.TestCase):
+    def test_missing_git_refuses_ignored_project(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'main.py').write_text('public')
+            (root / '.gitignore').write_text('main.py\n')
+            with patch('concat_core.shutil.which', return_value=None):
+                with self.assertRaises(ValueError):
+                    export_project(root)
+            self.assertFalse((root / '.concatcode').exists())
+
+    def test_plain_directory_without_git(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'main.py').write_text('public')
+            with patch('concat_core.shutil.which', return_value=None):
+                self.assertEqual(export_project(root)['files'], 1)
+
+    def test_unversioned_ignore_rules_refuse_export(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'nested').mkdir()
+            (root / 'nested/.gitignore').write_text('local.py\n')
+            (root / 'nested/local.py').write_text('private')
+            with self.assertRaises(ValueError):
+                export_project(root)
+            self.assertFalse((root / '.concatcode').exists())
+
+    @unittest.skipUnless(__import__('shutil').which('git'), 'Requires Git')
+    def test_git_nested_negation_tracked_and_local_exclusions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def git(*args):
+                subprocess.run(['git', '-C', str(root), *args], check=True,
+                               capture_output=True)
+            git('init')
+            (root / '.gitignore').write_text('*.md\n!README.md\ntracked.py\n')
+            (root / '.git/info/exclude').write_text('local.py\n')
+            (root / '.custom-ignore').write_text('custom.py\n')
+            git('config', 'core.excludesFile', str(root / '.custom-ignore'))
+            (root / 'sub').mkdir()
+            (root / 'sub/.gitignore').write_text('blocked.py\n')
+            for name in ['README.md', 'notes.md', 'tracked.py', 'local.py',
+                         'main.py', 'custom.py', 'sub/blocked.py', 'sub/allowed.py']:
+                (root / name).write_text('example')
+            git('add', '--force', 'tracked.py')
+            info = export_project(root)
+            with zipfile.ZipFile(info['zip_file']) as archive:
+                self.assertEqual(set(archive.namelist()),
+                                 {'README.md', 'main.py', 'sub/allowed.py'})
+            # Current ignores must not filter an already saved backup.
+            (root / '.gitignore').write_text('*\n')
+            (root / 'main.py').write_text('changed')
+            restore_project(root, Path(info['version_folder']).name)
+            self.assertEqual((root / 'main.py').read_text(), 'example')
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX permission bits')
+    def test_restore_keeps_destination_modes(self):
+        import stat
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / 'main.py'
+            path.write_text('saved')
+            path.chmod(0o755)
+            info = export_project(root)
+            path.write_text('changed')
+            path.chmod(0o640)
+            restore_project(root, Path(info['version_folder']).name)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+            self.assertEqual(path.read_text(), 'saved')
+            path.unlink()
+            restore_project(root, Path(info['version_folder']).name)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o755)
+
+    def test_cancelled_restore_rolls_back_contents_and_modes(self):
+        from unittest.mock import patch
+        import stat
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for name in ['a.py', 'b.py']:
+                (root / name).write_text('saved')
+            info = export_project(root)
+            for name in ['a.py', 'b.py']:
+                (root / name).write_text('current')
+                if os.name != 'nt':
+                    (root / name).chmod(0o640)
+            before = {p.name: stat.S_IMODE(p.stat().st_mode)
+                      for p in root.glob('*.py')}
+            real_replace = os.replace
+            def cancel(source, target):
+                if Path(source).name == 'new_1':
+                    raise KeyboardInterrupt()
+                return real_replace(source, target)
+            with patch('concat_core.os.replace', side_effect=cancel):
+                with self.assertRaises(KeyboardInterrupt):
+                    restore_project(root, Path(info['version_folder']).name)
+            for name in ['a.py', 'b.py']:
+                self.assertEqual((root / name).read_text(), 'current')
+                self.assertEqual(stat.S_IMODE((root / name).stat().st_mode), before[name])
+
+    def test_invalid_repository_refuses_export(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / '.git').mkdir()
+            (root / 'main.py').write_text('example')
+            with self.assertRaises(ValueError):
+                export_project(root)
+            self.assertFalse((root / '.concatcode').exists())
+
+    def test_git_check_failure_cancels_before_creating_export(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'main.py').write_text('example')
+            replies = [subprocess.CompletedProcess([], 0, b'true\n', b''),
+                       subprocess.CompletedProcess([], 128, b'', b'failure')]
+            with patch('concat_core.shutil.which', return_value='git'):
+                with patch('concat_core.subprocess.run', side_effect=replies):
+                    with self.assertRaises(ValueError):
+                        export_project(root)
+            self.assertFalse((root / '.concatcode').exists())
