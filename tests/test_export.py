@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,8 @@ class ExportTests(unittest.TestCase):
                 file=root/name
                 file.parent.mkdir(parents=True,exist_ok=True)
                 file.write_text(text)
-            (root/'link.py').symlink_to(root/'secrets.py')
+            if os.name != 'nt':
+                (root/'link.py').symlink_to(root/'secrets.py')
             info=export_project(root)
             self.assertEqual(info['files'],2)
             with zipfile.ZipFile(info['zip_file']) as archive:
@@ -38,6 +40,7 @@ class ExportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extract_archive(root/'bad.zip',root/'extracted')
             self.assertFalse((root/'outside.txt').exists())
+    @unittest.skipIf(os.name == 'nt', 'POSIX links/FIFO require separate Windows privilege setup')
     def test_restore_symlink(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
@@ -50,6 +53,7 @@ class ExportTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'POSIX links/FIFO require separate Windows privilege setup')
     def test_symbolic_storage_and_fifo(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
@@ -60,6 +64,7 @@ class StorageTests(unittest.TestCase):
             import os
             os.mkfifo(root/'pipe.py')
             self.assertEqual(export_project(root)['files'],0)
+    @unittest.skipIf(os.name == 'nt', 'POSIX links/FIFO require separate Windows privilege setup')
     def test_source_link_and_extraction_parent(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
@@ -120,6 +125,7 @@ class ArchiveIdentityTests(unittest.TestCase):
             imported=Path(import_version(root,root/'sources.zip')['extract_folder'])
             self.assertEqual((imported/'Source/Source/a.py').read_text(),'a')
             self.assertEqual((imported/'Source/b.py').read_text(),'b')
+    @unittest.skipIf(os.name == 'nt', 'POSIX links/FIFO require separate Windows privilege setup')
     def test_archive_preserves_original_on_doubt(self):
         from concat_core import archive_version
         with tempfile.TemporaryDirectory() as temp:
@@ -146,3 +152,39 @@ class ArchiveIdentityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class RecoveryTests(unittest.TestCase):
+    def test_conflict_preflight(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'a.py').write_text('saved')
+            (root/'z.py').write_text('saved')
+            info=export_project(root)
+            (root/'a.py').write_text('current')
+            (root/'z.py').unlink()
+            (root/'z.py').mkdir()
+            with self.assertRaises(ValueError): restore_project(root,Path(info['version_folder']).name)
+            self.assertEqual((root/'a.py').read_text(),'current')
+    def test_partial_replace_rolls_back(self):
+        from unittest.mock import patch
+        import os
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            for name in ['a.py','b.py']: (root/name).write_text('saved')
+            info=export_project(root)
+            for name in ['a.py','b.py']: (root/name).write_text('current')
+            real_replace=os.replace
+            def fail_second(source,target):
+                if Path(source).name=='new_1': raise OSError('synthetic disk failure')
+                return real_replace(source,target)
+            with patch('concat_core.os.replace',side_effect=fail_second), self.assertRaises(OSError):
+                restore_project(root,Path(info['version_folder']).name)
+            for name in ['a.py','b.py']: self.assertEqual((root/name).read_text(),'current')
+    def test_portable_archive_conflicts(self):
+        for names in [('a.py','A.py'),('CON.txt',),('a','a/b.py'),('a./b.py',),('a\\b.py',)]:
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as temp:
+                root=Path(temp)
+                with zipfile.ZipFile(root/'bad.zip','w') as archive:
+                    for name in names: archive.writestr(name,'text')
+                with self.assertRaises(ValueError): extract_archive(root/'bad.zip',root/'out')
+                self.assertFalse((root/'out').exists())

@@ -95,17 +95,77 @@ def restore_project(project, version):
         if not target.resolve().is_relative_to(root) or any(p.is_symlink() for p in [target,*target.parents] if p != root):
             raise ValueError('Restore destination contains a symbolic link')
         copies.append((path,target))
-    for path,target in copies:
-        target.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copyfile(path,target)
+    # Preflight every destination before modifying any file.
+    for path, target in copies:
+        if target.exists() and not target.is_file():
+            raise ValueError('Restore destination is not a regular file')
+        for parent in target.parents:
+            if parent == root:
+                break
+            if parent.exists() and not parent.is_dir():
+                raise ValueError('Restore parent is not a directory')
+    transaction = Path(tempfile.mkdtemp(prefix='restore_', dir=project_store(root)))
+    changed = []
+    created_dirs = []
+    try:
+        for index, (path, target) in enumerate(copies):
+            staged = transaction/('new_'+str(index))
+            shutil.copyfile(path, staged)
+            if target.exists():
+                shutil.copyfile(target, transaction/('old_'+str(index)))
+        for index, (path, target) in enumerate(copies):
+            missing = []
+            parent = target.parent
+            while not parent.exists():
+                missing.append(parent)
+                parent = parent.parent
+            for parent in reversed(missing):
+                parent.mkdir()
+                created_dirs.append(parent)
+            os.replace(transaction/('new_'+str(index)), target)
+            changed.append((index, target))
+    except Exception as error:
+        try:
+            for index, target in reversed(changed):
+                backup = transaction/('old_'+str(index))
+                if backup.exists():
+                    os.replace(backup, target)
+                else:
+                    target.unlink()
+            for parent in reversed(created_dirs):
+                parent.rmdir()
+        except Exception as rollback_error:
+            raise RuntimeError(f'Restore failed; recovery files retained at {transaction}') from rollback_error
+        shutil.rmtree(transaction)
+        raise error
+    shutil.rmtree(transaction)
 
 def extract_archive(archive, destination):
     destination=reject_links(destination)
     with zipfile.ZipFile(archive) as zipped:
-        for info in zipped.infolist():
-            name=info.filename.replace('\\','/')
-            if name.startswith('/') or ':' in name or '..' in Path(name).parts or (info.external_attr >> 16) & 0o170000 == 0o120000:
-                raise ValueError('Unsafe archive path')
+        seen = set()
+        reserved = {'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1,10)), *(f'lpt{i}' for i in range(1,10))}
+        members = zipped.infolist()
+        for info in members:
+            name=info.filename
+            parts=name.rstrip('/').split('/')
+            mode = (info.external_attr >> 16) & 0o170000
+            if (not name or name.startswith('/') or '\\' in name
+                    or any(part in ('', '.', '..') or part.endswith((' ', '.'))
+                           or any(c in part for c in ':<>"|?*')
+                           or any(ord(c) < 32 for c in part)
+                           or part.split('.')[0].casefold() in reserved for part in parts)
+                    or mode not in (0, stat.S_IFREG, stat.S_IFDIR)):
+                raise ValueError('Unsafe or non-portable archive path')
+            key=name.rstrip('/').casefold()
+            if key in seen:
+                raise ValueError('Duplicate archive path')
+            seen.add(key)
+        file_names = {i.filename.rstrip('/').casefold() for i in members if not i.is_dir()}
+        for info in members:
+            parts=info.filename.rstrip('/').casefold().split('/')
+            if any('/'.join(parts[:i]) in file_names for i in range(1,len(parts))):
+                raise ValueError('Conflicting file and directory archive paths')
         destination.mkdir(parents=True,exist_ok=False)
         try:
             zipped.extractall(destination)
