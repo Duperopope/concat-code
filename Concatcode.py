@@ -6,7 +6,7 @@ from functools import partial
 
 from concat_core import (
     archive_version, export_project, import_version, project_store, restore_project,
-    version_source,
+    version_source, create_demo,
 )
 
 if __name__ == "__main__" and len(sys.argv) > 1:
@@ -190,6 +190,13 @@ class VersionManagerApp(QMainWindow):
         self.save_btn.setObjectName("primary")
         self.save_btn.clicked.connect(self.save_version)
         body.addWidget(self.save_btn)
+        self.demo_btn = QPushButton(tr("Essayer avec un projet fictif", "Try a sample project"))
+        self.demo_btn.clicked.connect(self.try_demo)
+        body.addWidget(self.demo_btn)
+        body.addWidget(label(tr(
+            "L’essai exporte 3 fichiers fournis dans un nouveau dossier temporaire, sans lire votre projet.",
+            "The demo exports 3 bundled files in a new temporary folder without reading your project."
+        )))
         body.addWidget(label(tr(
             "Seuls les fichiers pris en charge sont copiés. Vérifiez le contenu avant de le partager.",
             "Only supported files are copied. Review your export before sharing it."
@@ -216,7 +223,7 @@ class VersionManagerApp(QMainWindow):
         self.open_btn.hide()
         body.addWidget(self.open_btn)
         body.addStretch(1)
-        self.buttons = (self.project_btn, self.save_btn, self.restore_btn, self.archive_btn,
+        self.buttons = (self.project_btn, self.save_btn, self.demo_btn, self.restore_btn, self.archive_btn,
                         self.extract_btn, self.open_btn)
         self.open_shortcut = QShortcut(QKeySequence.Open, self, self.select_project)
         screen = self.screen().availableGeometry()
@@ -236,6 +243,19 @@ class VersionManagerApp(QMainWindow):
             self.status.setText(tr("Projet sélectionné. Les exportations restent sur cet appareil.",
                                    "Project selected. Exports stay on this device."))
             self.save_btn.setFocus()
+
+    def try_demo(self):
+        if self.task:
+            return
+        try:
+            root = create_demo()
+        except (OSError, ValueError) as error:
+            self.show_error_dialog(tr("Essai impossible", "Cannot create demo"), str(error))
+            return
+        self.project_dir = str(root)
+        self.project_path.setText(str(root))
+        self.project_path.setToolTip(str(root))
+        self.save_version()
 
     def choose_project(self):
         if not self.project_dir:

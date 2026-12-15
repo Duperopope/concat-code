@@ -1,5 +1,7 @@
 """Release installation check, explicitly enabled because building uses pip."""
 import os
+import json
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -33,3 +35,10 @@ class DistributionTests(unittest.TestCase):
                 result=subprocess.run(args,check=True,cwd=root,capture_output=True,text=True)
                 self.assertIn('"files": 1',result.stdout)
             self.assertEqual(len(list((project/'.concatcode').glob('version_*'))),2)
+            for args in ([str(command),'--demo'],[str(python),'-S',str(output/'ConcatCode.pyz'),'--demo']):
+                result=subprocess.run(args,check=True,cwd=root,capture_output=True,text=True)
+                data=json.loads(result.stdout)
+                self.addCleanup(shutil.rmtree,data['demo_directory'])
+                self.assertEqual(data['files'],3)
+                with zipfile.ZipFile(Path(data['version_folder'])/'sources.zip') as archive:
+                    self.assertEqual(sorted(archive.namelist()),['README.md','app.py','lib/greeting.py'])

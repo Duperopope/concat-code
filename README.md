@@ -2,11 +2,30 @@
 
 Rassemblez les fichiers source d’un projet dans un texte lisible et une archive ZIP. ConcatCode conserve les chemins relatifs. Le traitement reste sur votre machine.
 
-**Version 1.1.0** · [Téléchargements](https://github.com/Duperopope/concat-code/releases/latest) · [Contrôles automatisés](https://github.com/Duperopope/concat-code/actions/workflows/test.yml)
+**Version 1.2.0** · [Téléchargements](https://github.com/Duperopope/concat-code/releases/latest) · [Contrôles automatisés](https://github.com/Duperopope/concat-code/actions/workflows/test.yml)
+
+<a id="demo"></a>
+## Premier essai : trois fichiers fictifs
+
+Téléchargez [ConcatCode.pyz](https://github.com/Duperopope/concat-code/releases/download/v1.2.0/ConcatCode.pyz). Avec Python 3.10 ou plus récent, ouvrez un terminal à côté du téléchargement et lancez :
+
+```sh
+python ConcatCode.pyz --demo
+```
+
+Sous Windows : `py ConcatCode.pyz --demo`. Sous Linux : `python3 ConcatCode.pyz --demo`.
+
+**Résultat attendu : `"files": 3`**, avec les chemins de `concat.txt`, `sources.zip` et du dossier du projet fictif (`demo_directory`). Ouvrez `concat.txt` au chemin indiqué : il contient `README.md`, `app.py` et `lib/greeting.py`, dont le texte « Bonjour ». Le ZIP contient ces mêmes trois fichiers avec leurs chemins. Rien à configurer ni à télécharger en plus de Python et de l’application.
+
+L’essai crée un dossier temporaire neuf à chaque lancement. Il ne lit aucun projet personnel et ne modifie aucun fichier existant. Les résultats restent consultables après la commande, jusqu’au nettoyage des fichiers temporaires par votre système ; copiez-les ailleurs si vous souhaitez les garder. Vous pouvez supprimer uniquement le dossier `concatcode-demo-…` indiqué une fois l’essai terminé.
+
+**Dans l’interface**, après [installation](#utiliser-linterface), cliquez sur **Essayer avec un projet fictif**, puis **Ouvrir le dossier du résultat**. Le même essai démarre sans sélectionner votre projet. Il devient le dossier sélectionné ; cliquez ensuite sur **Choisir…** pour travailler sur un autre projet.
+
+La commande installée `concatcode --demo` et les sources `python Concatcode.py --demo` proposent le même essai. Les trois fichiers fictifs sont inclus dans le `.pyz` et le paquet Python.
 
 ## Exporter un dossier
 
-Utilisez Python 3.10 ou plus récent. Téléchargez [ConcatCode.pyz](https://github.com/Duperopope/concat-code/releases/download/v1.1.0/ConcatCode.pyz), ouvrez un terminal à côté du fichier et remplacez le chemin de l’exemple par celui de votre projet.
+Utilisez Python 3.10 ou plus récent. Téléchargez [ConcatCode.pyz](https://github.com/Duperopope/concat-code/releases/download/v1.2.0/ConcatCode.pyz), ouvrez un terminal à côté du fichier et remplacez le chemin de l’exemple par celui de votre projet.
 
 ```sh
 python ConcatCode.pyz "chemin/vers/mon projet"
@@ -26,13 +45,13 @@ Un dossier daté est créé dans `.concatcode/` à la racine du projet. Les chem
 
 ![Fenêtre ConcatCode avec le sélecteur de dossier, l’export et les commandes de gestion des versions](docs/concatcode.png)
 
-Téléchargez le [paquet Python](https://github.com/Duperopope/concat-code/releases/download/v1.1.0/concatcode-1.1.0-py3-none-any.whl). Ouvrez un terminal dans le dossier du téléchargement. La première installation graphique télécharge PyQt5 dans un environnement isolé.
+Téléchargez le [paquet Python](https://github.com/Duperopope/concat-code/releases/download/v1.2.0/concatcode-1.2.0-py3-none-any.whl). Ouvrez un terminal dans le dossier du téléchargement. La première installation graphique télécharge PyQt5 dans un environnement isolé.
 
 ### Windows PowerShell
 
 ```powershell
 py -m venv .venv
-.\.venv\Scripts\python.exe -m pip install ".\concatcode-1.1.0-py3-none-any.whl[gui]"
+.\.venv\Scripts\python.exe -m pip install ".\concatcode-1.2.0-py3-none-any.whl[gui]"
 .\.venv\Scripts\concatcode-gui.exe
 ```
 
@@ -40,7 +59,7 @@ py -m venv .venv
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install "./concatcode-1.1.0-py3-none-any.whl[gui]"
+.venv/bin/python -m pip install "./concatcode-1.2.0-py3-none-any.whl[gui]"
 .venv/bin/concatcode-gui
 ```
 
@@ -70,6 +89,6 @@ python tools/build_release.py --output release-artifacts
 
 Le dossier de sortie doit être neuf. Avec `CONCAT_TEST_DISTRIBUTION=1`, la suite construit les deux paquets et teste l’installation dans un environnement temporaire. Les tests graphiques utilisent Qt hors écran. Certains contrôles de permissions et de fichiers spéciaux sont spécifiques aux systèmes POSIX. Le fichier `SHA256SUMS` joint à la version permet de vérifier les téléchargements.
 
-La version 1.1.0 est distribuée en Python. L’exécutable Windows historique et la publication de 2024 précèdent ces corrections. Les archives de sources récentes excluent les anciens exécutables et journaux.
+La version 1.2.0 est distribuée en Python. L’exécutable Windows historique et la publication de 2024 précèdent ces corrections. Les archives de sources récentes excluent les anciens exécutables et journaux.
 
 [Licence MIT](LICENSE) · [Profil de Samir Medjaher](https://duperopope.github.io/SamirMedjaher/) · [Contact](https://duperopope.github.io/SamirMedjaher/contact.html)

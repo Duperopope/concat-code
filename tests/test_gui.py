@@ -152,3 +152,29 @@ class GuiTests(unittest.TestCase):
                 self.assertGreaterEqual(button.width(), button.fontMetrics().horizontalAdvance(button.text()))
                 self.assertGreaterEqual(button.height(), 32)
             window.close()
+
+    def test_sample_button_ignores_selected_project(self):
+        with tempfile.TemporaryDirectory() as personal, tempfile.TemporaryDirectory() as temp:
+            from concat_core import DEMO_FILES
+            root=Path(temp)/'sample'
+            root.mkdir()
+            for name, content in DEMO_FILES.items():
+                target=root/name
+                target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_text(content,encoding='utf-8')
+            untouched=Path(personal)/'private.py'
+            untouched.write_text('must stay private')
+            window=VersionManagerApp()
+            self.addCleanup(window.close)
+            window.project_dir=personal
+            window.show()
+            self.app.processEvents()
+            with patch('Concatcode.create_demo',return_value=root):
+                window.demo_btn.setFocus()
+                QTest.keyClick(window.demo_btn,Qt.Key_Space)
+                self.wait_until_idle(window)
+            self.assertEqual(window.project_dir,str(root))
+            self.assertEqual(untouched.read_text(),'must stay private')
+            self.assertFalse((Path(personal)/'.concatcode').exists())
+            self.assertTrue((window.output_dir/'concat.txt').is_file())
+            self.assertNotIn('must stay private',(window.output_dir/'concat.txt').read_text())

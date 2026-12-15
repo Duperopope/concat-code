@@ -295,12 +295,42 @@ def import_version(project, archive):
         raise
     return {'extract_folder':str(folder)}
 
+DEMO_FILES = {
+    'README.md': '# Projet fictif ConcatCode\n\nTrois fichiers de démonstration, sans donnée personnelle.\n',
+    'app.py': 'from lib.greeting import greeting\n\nprint(greeting("Camille"))\n',
+    'lib/greeting.py': 'def greeting(name):\n    return f"Bonjour {name}, ceci est une démonstration."\n',
+}
+
+
+def create_demo():
+    """Create only new synthetic files in an exclusive temporary directory.
+
+    Kept after return so users can inspect exports; the OS may clean it later.
+    No user project or current working directory is inspected.
+    """
+    root = Path(tempfile.mkdtemp(prefix='concatcode-demo-'))
+    for relative, content in DEMO_FILES.items():
+        target = root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('x', encoding='utf-8', newline='\n') as stream:
+            stream.write(content)
+    return root
+
+
 def main():
     parser=argparse.ArgumentParser(description='Export UTF-8 source files locally, excluding common private and generated files. Review before sharing.')
-    parser.add_argument('project_directory',type=Path)
+    parser.add_argument('project_directory',type=Path,nargs='?')
+    parser.add_argument('--demo',action='store_true',help='Export three bundled synthetic files in a new temporary directory; no personal project is read.')
     args=parser.parse_args()
+    if args.demo == (args.project_directory is not None):
+        parser.error('Choose either --demo or a project_directory.')
     try:
-        print(json.dumps(export_project(args.project_directory),indent=2))
+        project = create_demo() if args.demo else args.project_directory
+        result = export_project(project)
+        if args.demo:
+            result['demo_directory'] = str(project)
+            result['expected_files'] = sorted(DEMO_FILES)
+        print(json.dumps(result,indent=2))
     except (OSError,ValueError) as error:
         parser.exit(1,str(error)+'\n')
 
