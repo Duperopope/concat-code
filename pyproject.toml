@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "concatcode"
+version = "1.1.0"
+description = "Local source exports with preserved project paths"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+
+[project.optional-dependencies]
+gui = ["PyQt5==5.15.11"]
+
+[project.scripts]
+concatcode = "concat_core:main"
+concatcode-gui = "Concatcode:launch"
+
+[tool.setuptools]
+py-modules = ["concat_core", "Concatcode"]
