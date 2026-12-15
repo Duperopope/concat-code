@@ -60,6 +60,7 @@ def export_project(project):
         archive = folder/'sources.zip'
         count = 0
         with output.open('w', encoding='utf-8') as out, zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as zipped:
+            zipped.comment = b'ConcatCode:sources:1'
             for path in files:
                 try:
                     data = path.read_bytes()
@@ -115,13 +116,28 @@ def archive_version(project, version):
     archive_dir.mkdir(exist_ok=True)
     archive = archive_dir/(version+'.zip')
     reject_links(archive)
+    # Archive every saved artifact, preserving empty directories as well.
+    def snapshot():
+        entries = {}
+        for path in sorted(folder.rglob('*')):
+            mode = path.lstat().st_mode
+            relative = path.relative_to(folder).as_posix()
+            if stat.S_ISDIR(mode):
+                entries[relative+'/'] = b''
+            elif stat.S_ISREG(mode):
+                entries[relative] = path.read_bytes()
+            else:
+                raise ValueError('Version contains a non-ordinary file; kept unchanged')
+        return entries
+    original = snapshot()
     with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED) as zipped:
-        for path in source_files(folder/'Source'):
-            zipped.write(path, 'Source/'+path.relative_to(folder/'Source').as_posix())
-    # Keep the source version until the archive has passed integrity verification.
+        zipped.comment = b'ConcatCode:version:1'
+        for name, data in original.items():
+            zipped.writestr(name, data)
     with zipfile.ZipFile(archive) as zipped:
-        if zipped.testzip() is not None:
-            raise ValueError('Archive verification failed')
+        restored = {info.filename: zipped.read(info) for info in zipped.infolist()}
+        if zipped.testzip() is not None or restored != original or snapshot() != original:
+            raise ValueError('Archive differs from version; original kept unchanged')
     shutil.rmtree(folder)
     return archive
 
@@ -130,9 +146,18 @@ def import_version(project, archive):
     name='version_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'_import'
     folder=store/name
     with zipfile.ZipFile(archive) as zipped:
-        has_source=any(i.filename.startswith('Source/') for i in zipped.infolist())
-    # Both archived versions and the exported sources.zip can be imported.
-    target=folder if has_source else folder/'Source'
+        if zipped.comment == b'ConcatCode:version:1':
+            is_version = True
+        elif zipped.comment == b'ConcatCode:sources:1':
+            is_version = False
+        elif zipped.comment.startswith(b'ConcatCode:'):
+            raise ValueError('Unsupported archive format')
+        else:
+            # Old exports have known names. Unknown archives are plain sources;
+            # a real project directory named Source must never change this decision.
+            filename = Path(archive).name
+            is_version = filename.startswith('version_') and filename.endswith('.zip')
+    target=folder if is_version else folder/'Source'
     try:
         extract_archive(archive,target)
         version_source(project,name)

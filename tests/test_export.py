@@ -83,3 +83,50 @@ class StorageTests(unittest.TestCase):
             (root/'a.py').write_text('changed')
             restore_project(root,Path(imported['extract_folder']).name)
             self.assertEqual((root/'a.py').read_text(),'ok')
+
+class ArchiveIdentityTests(unittest.TestCase):
+    def test_real_source_directory_roundtrip(self):
+        from concat_core import import_version
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            (root/'Source').mkdir()
+            (root/'Source'/'inner.py').write_text('inner')
+            (root/'outer.py').write_text('outer')
+            exported=export_project(root)
+            imported=import_version(root,exported['zip_file'])
+            copy=Path(imported['extract_folder'])/'Source'
+            self.assertEqual((copy/'Source'/'inner.py').read_text(),'inner')
+            self.assertEqual((copy/'outer.py').read_text(),'outer')
+            self.assertFalse((copy/'inner.py').exists())
+    def test_empty_version_preserves_artifacts(self):
+        from concat_core import import_version, archive_version
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            exported=export_project(root)
+            folder=Path(exported['version_folder'])
+            originals={p.name:p.read_bytes() for p in folder.iterdir() if p.is_file()}
+            archive=archive_version(root,folder.name)
+            self.assertFalse(folder.exists())
+            imported=Path(import_version(root,archive)['extract_folder'])
+            self.assertTrue((imported/'Source').is_dir())
+            for name,data in originals.items(): self.assertEqual((imported/name).read_bytes(),data)
+            restore_project(root,imported.name)
+    def test_legacy_sources_with_source_directory(self):
+        from concat_core import import_version
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            with zipfile.ZipFile(root/'sources.zip','w') as archive:
+                archive.writestr('Source/a.py','a')
+                archive.writestr('b.py','b')
+            imported=Path(import_version(root,root/'sources.zip')['extract_folder'])
+            self.assertEqual((imported/'Source/Source/a.py').read_text(),'a')
+            self.assertEqual((imported/'Source/b.py').read_text(),'b')
+    def test_archive_preserves_original_on_doubt(self):
+        from concat_core import archive_version
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            exported=export_project(root)
+            folder=Path(exported['version_folder'])
+            (folder/'unexpected').symlink_to(root)
+            with self.assertRaises(ValueError): archive_version(root,folder.name)
+            self.assertTrue(folder.is_dir())
