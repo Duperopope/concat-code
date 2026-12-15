@@ -1,0 +1,155 @@
+"""Local source exports. Review contents before sharing."""
+from pathlib import Path
+import argparse
+import json
+import os
+import shutil
+import tempfile
+import stat
+import zipfile
+from datetime import datetime
+
+EXTENSIONS = {'.py','.java','.c','.cpp','.h','.hpp','.cs','.js','.jsx','.ts','.tsx','.html','.css','.php','.rb','.go','.swift','.kt','.rs','.md','.sql','.sh'}
+EXCLUDED = {'.git','.hg','.svn','node_modules','venv','.venv','__pycache__','build','dist','target','Archived_Versions','extracted_version','.concatcode'}
+
+def reject_links(path):
+    path = Path(path).absolute()
+    if any(part.is_symlink() for part in (path, *path.parents)):
+        raise ValueError('Symbolic links are not allowed in storage paths')
+    return path
+
+def project_store(project):
+    store = Path(project).resolve(strict=True)/'.concatcode'
+    reject_links(store)
+    store.mkdir(exist_ok=True)
+    return store
+
+def version_source(project, version):
+    if Path(version).name != version or not version.startswith('version_'):
+        raise ValueError('Invalid version')
+    folder = project_store(project)/version
+    reject_links(folder/'Source')
+    if not (folder/'Source').is_dir():
+        raise ValueError('Version has no Source folder')
+    return folder
+
+def source_files(root):
+    root = Path(root).resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError('Project must be a directory')
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d not in EXCLUDED and not d.startswith(('.', 'version_')) and not (Path(folder)/d).is_symlink())
+        for name in sorted(names):
+            path = Path(folder)/name
+            if not stat.S_ISREG(path.lstat().st_mode) or name.startswith('.') or path.suffix.lower() not in EXTENSIONS:
+                continue
+            if any(word in name.lower() for word in ('secret','credential','password','private_key')):
+                continue
+            yield path
+
+def export_project(project):
+    root = Path(project).resolve(strict=True)
+    files = list(source_files(root))
+    store = project_store(root)
+    version = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    folder = Path(tempfile.mkdtemp(prefix='version_'+version+'_', dir=store))
+    try:
+        source = folder/'Source'
+        source.mkdir()
+        output = folder/'concat.txt'
+        archive = folder/'sources.zip'
+        count = 0
+        with output.open('w', encoding='utf-8') as out, zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as zipped:
+            for path in files:
+                try:
+                    data = path.read_bytes()
+                    content = data.decode('utf-8')
+                except UnicodeDecodeError:
+                    continue
+                if '\0' in content:
+                    continue
+                relative = path.relative_to(root)
+                dest = source/relative
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                dest.write_bytes(data)
+                out.write('\n// File: '+relative.as_posix()+'\n'+content+'\n')
+                zipped.writestr(relative.as_posix(),data)
+                count += 1
+        return {'version':version,'datetime':datetime.now().isoformat(timespec='seconds'),'version_folder':str(folder),'zip_file':str(archive),'output_file':str(output),'files':count}
+    except Exception:
+        shutil.rmtree(folder)
+        raise
+
+def restore_project(project, version):
+    root=Path(project).resolve(strict=True)
+    folder=version_source(root,version)
+    copies=[]
+    for path in source_files(folder/'Source'):
+        target=root/path.relative_to(folder/'Source')
+        if not target.resolve().is_relative_to(root) or any(p.is_symlink() for p in [target,*target.parents] if p != root):
+            raise ValueError('Restore destination contains a symbolic link')
+        copies.append((path,target))
+    for path,target in copies:
+        target.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copyfile(path,target)
+
+def extract_archive(archive, destination):
+    destination=reject_links(destination)
+    with zipfile.ZipFile(archive) as zipped:
+        for info in zipped.infolist():
+            name=info.filename.replace('\\','/')
+            if name.startswith('/') or ':' in name or '..' in Path(name).parts or (info.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError('Unsafe archive path')
+        destination.mkdir(parents=True,exist_ok=False)
+        try:
+            zipped.extractall(destination)
+        except Exception:
+            shutil.rmtree(destination)
+            raise
+    return {'extract_folder':str(destination)}
+
+def archive_version(project, version):
+    folder = version_source(project, version)
+    archive_dir = project_store(project)/'Archived_Versions'
+    reject_links(archive_dir)
+    archive_dir.mkdir(exist_ok=True)
+    archive = archive_dir/(version+'.zip')
+    reject_links(archive)
+    with zipfile.ZipFile(archive, 'x', zipfile.ZIP_DEFLATED) as zipped:
+        for path in source_files(folder/'Source'):
+            zipped.write(path, 'Source/'+path.relative_to(folder/'Source').as_posix())
+    # Keep the source version until the archive has passed integrity verification.
+    with zipfile.ZipFile(archive) as zipped:
+        if zipped.testzip() is not None:
+            raise ValueError('Archive verification failed')
+    shutil.rmtree(folder)
+    return archive
+
+def import_version(project, archive):
+    store=project_store(project)
+    name='version_'+datetime.now().strftime('%Y%m%d_%H%M%S_%f')+'_import'
+    folder=store/name
+    with zipfile.ZipFile(archive) as zipped:
+        has_source=any(i.filename.startswith('Source/') for i in zipped.infolist())
+    # Both archived versions and the exported sources.zip can be imported.
+    target=folder if has_source else folder/'Source'
+    try:
+        extract_archive(archive,target)
+        version_source(project,name)
+    except Exception:
+        if folder.is_dir() and not folder.is_symlink():
+            shutil.rmtree(folder)
+        raise
+    return {'extract_folder':str(folder)}
+
+def main():
+    parser=argparse.ArgumentParser(description='Export UTF-8 source files locally, excluding common private and generated files. Review before sharing.')
+    parser.add_argument('project_directory',type=Path)
+    args=parser.parse_args()
+    try:
+        print(json.dumps(export_project(args.project_directory),indent=2))
+    except (OSError,ValueError) as error:
+        parser.exit(1,str(error)+'\n')
+
+if __name__ == '__main__':
+    main()

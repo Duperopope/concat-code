@@ -3,6 +3,14 @@ import os
 import shutil
 import zipfile
 import logging
+from pathlib import Path
+from concat_core import export_project, restore_project, extract_archive, archive_version, import_version, project_store, version_source
+
+# The documented command-line export works without Qt.
+if __name__ == "__main__" and len(sys.argv) > 1:
+    from concat_core import main
+    main()
+    sys.exit(0)
 
 from datetime import datetime
 from PyQt5.QtWidgets import (
@@ -19,6 +27,9 @@ logging.basicConfig(
     format='%(asctime)s - %(levelname)s - %(message)s',
     datefmt='%Y-%m-%d %H:%M:%S'
 )
+
+class SelectionCancelled(Exception):
+    pass
 
 class VersionSelectionDialog(QDialog):
     """
@@ -62,7 +73,15 @@ class VersionManagerApp(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        self.project_dir = None
         self.init_ui()
+
+    def choose_project(self):
+        if not self.project_dir:
+            self.project_dir = QFileDialog.getExistingDirectory(self, "Choose project directory")
+        if not self.project_dir:
+            raise SelectionCancelled()
+        return Path(self.project_dir)
 
     def init_ui(self):
         """
@@ -209,6 +228,8 @@ class VersionManagerApp(QMainWindow):
                 f"Backup ZIP: {version_info['zip_file']}"
             )
             self.show_success_dialog('Success', success_message, details)
+        except SelectionCancelled:
+            return
         except Exception as e:
             self.show_error_dialog(
                 title='Save Error',
@@ -228,10 +249,15 @@ class VersionManagerApp(QMainWindow):
             dialog = VersionSelectionDialog(versions, "Restore", self)
             selected_version = dialog.get_selected_version()
             if selected_version:
+                answer = QMessageBox.question(self, 'Confirm restore', 'Overwrite matching source files in the selected project?', QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+                if answer != QMessageBox.Yes:
+                    return
                 self.perform_restore(selected_version)
                 success_message = f'Version {selected_version} restored successfully.'
                 details = f"Version: {selected_version}\nRestored to project directory."
                 self.show_success_dialog('Success', success_message, details)
+        except SelectionCancelled:
+            return
         except Exception as e:
             self.show_error_dialog(
                 title='Restore Error',
@@ -255,6 +281,8 @@ class VersionManagerApp(QMainWindow):
                 success_message = f'Version {selected_version} archived successfully.'
                 details = f"Version: {selected_version}\nArchived to 'Archived_Versions' folder."
                 self.show_success_dialog('Success', success_message, details)
+        except SelectionCancelled:
+            return
         except Exception as e:
             self.show_error_dialog(
                 title='Archive Error',
@@ -275,6 +303,8 @@ class VersionManagerApp(QMainWindow):
                     f"Extracted to: {extract_info['extract_folder']}"
                 )
                 self.show_success_dialog('Success', success_message, details)
+        except SelectionCancelled:
+            return
         except Exception as e:
             self.show_error_dialog(
                 title='Extract Error',
@@ -288,8 +318,16 @@ class VersionManagerApp(QMainWindow):
         Returns:
             list: A list of version folder names.
         """
-        script_dir = os.path.dirname(os.path.abspath(__file__))
-        versions = [folder for folder in os.listdir(script_dir) if folder.startswith('version_')]
+        script_dir = project_store(self.choose_project())
+        if not script_dir.is_dir():
+            return []
+        versions = []
+        for folder in os.listdir(script_dir):
+            try:
+                version_source(self.project_dir,folder)
+                versions.append(folder)
+            except ValueError:
+                continue
         return versions
 
     def concat_files_to_txt(self):
@@ -300,103 +338,7 @@ class VersionManagerApp(QMainWindow):
         Returns:
             dict: Information about the saved version.
         """
-        try:
-            current_datetime = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-            script_dir = os.path.dirname(os.path.abspath(__file__))
-            version = self.get_next_version(script_dir)
-            project_dir = os.path.abspath(os.path.join(script_dir, '..'))
-
-            version_folder = os.path.join(script_dir, f"version_{version}_{current_datetime}")
-            os.makedirs(version_folder, exist_ok=True)
-
-            source_copy_folder = os.path.join(version_folder, "Source")
-            os.makedirs(source_copy_folder, exist_ok=True)
-
-            output_file = os.path.join(version_folder, f"concat_files_v{version}_{current_datetime}.txt")
-
-            # Write header information to the output file
-            with open(output_file, 'w', encoding='utf-8') as outfile:
-                outfile.write(f"// Version: {version}\n")
-                outfile.write(f"// Date: {current_datetime}\n")
-                outfile.write("=" * 50 + "\n")
-
-            # File extensions to process (common programming languages)
-            extensions = (
-                '.py', '.java', '.c', '.cpp', '.cs', '.js', '.ts',
-                '.html', '.css', '.php', '.rb', '.go', '.swift', '.kt', '.rs'
-            )
-
-            # Walk through the project directory and process files
-            for foldername, subfolders, filenames in os.walk(project_dir, topdown=True):
-                # Exclude version folders and Archived_Versions from being processed
-                excluded_dirs = [d for d in subfolders if d.startswith('version_') or d == 'Archived_Versions']
-                for d in excluded_dirs:
-                    subfolders.remove(d)  # This will prevent os.walk from traversing into these directories
-
-                for filename in filenames:
-                    if filename.endswith(extensions):
-                        file_path = os.path.join(foldername, filename)
-                        destination_file = os.path.join(source_copy_folder, filename)
-
-                        # Prevent copying the script itself
-                        if os.path.abspath(file_path) == os.path.abspath(__file__):
-                            continue
-
-                        try:
-                            with open(file_path, 'r', encoding='utf-8', errors='ignore') as infile:
-                                with open(output_file, 'a', encoding='utf-8') as outfile:
-                                    outfile.write(f"\n// File: {filename}\n")
-                                    outfile.write(infile.read())
-                                    outfile.write("\n" + "=" * 50 + "\n")
-                        except Exception as read_e:
-                            logging.error(f"Failed to read file {file_path}.", exc_info=True)
-                            continue  # Skip this file and continue with others
-
-                        try:
-                            shutil.copy(file_path, destination_file)
-                        except shutil.SameFileError:
-                            logging.error(f"Attempted to copy the same file: {file_path}", exc_info=True)
-                            continue  # Skip copying this file
-                        except Exception as copy_e:
-                            logging.error(f"Failed to copy file {file_path} to {destination_file}.", exc_info=True)
-                            continue  # Skip copying this file
-
-            # Create a ZIP backup of the project
-            zip_file_name = os.path.join(version_folder, f"backup_project_v{version}_{current_datetime}.zip")
-            try:
-                with zipfile.ZipFile(zip_file_name, 'w', zipfile.ZIP_DEFLATED) as backup_zip:
-                    for foldername, subfolders, filenames in os.walk(project_dir, topdown=True):
-                        # Exclude version folders and Archived_Versions from being zipped
-                        excluded_dirs = [d for d in subfolders if d.startswith('version_') or d == 'Archived_Versions']
-                        for d in excluded_dirs:
-                            subfolders.remove(d)  # Prevent os.walk from traversing into these directories
-
-                        for filename in filenames:
-                            if filename.endswith('.zip'):
-                                continue  # Exclude existing zip files
-                            file_path = os.path.join(foldername, filename)
-                            arcname = os.path.relpath(file_path, project_dir)
-
-                            # Prevent zipping the script itself
-                            if os.path.abspath(file_path) == os.path.abspath(__file__):
-                                continue
-
-                            backup_zip.write(file_path, arcname)
-            except Exception as zip_e:
-                logging.error(f"Failed to create ZIP backup: {zip_file_name}.", exc_info=True)
-                raise zip_e  # Re-raise to be caught by the caller
-
-            # Return version information for the success dialog
-            return {
-                'version': version,
-                'datetime': current_datetime,
-                'version_folder': version_folder,
-                'zip_file': zip_file_name
-            }
-
-        except Exception as e:
-            logging.error("Failed to concatenate and backup files.", exc_info=True)
-            raise e  # Re-raise the exception to be caught by the caller
+        return export_project(self.choose_project())
 
     def get_next_version(self, script_dir):
         """
@@ -429,30 +371,7 @@ class VersionManagerApp(QMainWindow):
         Parameters:
             version (str): The name of the version folder to restore.
         """
-        try:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
-            version_folder = os.path.join(script_dir, version)
-            project_dir = os.path.abspath(os.path.join(script_dir, '..'))
-            source_copy_folder = os.path.join(version_folder, "Source")
-
-            # Restore each file from the version's source copy
-            for foldername, subfolders, filenames in os.walk(source_copy_folder):
-                for filename in filenames:
-                    source_file = os.path.join(foldername, filename)
-                    dest_file = os.path.join(project_dir, filename)
-
-                    # Prevent copying the script itself
-                    if os.path.abspath(source_file) == os.path.abspath(__file__):
-                        continue
-
-                    try:
-                        shutil.copy(source_file, dest_file)
-                    except Exception as copy_e:
-                        logging.error(f"Failed to copy file {source_file} to {dest_file}.", exc_info=True)
-                        continue  # Skip copying this file
-        except Exception as e:
-            logging.error("Failed to restore version.", exc_info=True)
-            raise e  # Re-raise to be caught by the caller
+        restore_project(self.choose_project(), version)
 
     def perform_archive(self, version):
         """
@@ -461,17 +380,7 @@ class VersionManagerApp(QMainWindow):
         Parameters:
             version (str): The name of the version folder to archive.
         """
-        try:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
-            version_folder = os.path.join(script_dir, version)
-            archive_folder = os.path.join(script_dir, "Archived_Versions")
-            os.makedirs(archive_folder, exist_ok=True)
-            archive_base_name = os.path.join(archive_folder, version)
-            shutil.make_archive(archive_base_name, 'zip', root_dir=version_folder)
-            shutil.rmtree(version_folder)
-        except Exception as e:
-            logging.error("Failed to archive version.", exc_info=True)
-            raise e  # Re-raise to be caught by the caller
+        return archive_version(self.choose_project(), version)
 
     def perform_extract(self, zip_file):
         """
@@ -483,16 +392,7 @@ class VersionManagerApp(QMainWindow):
         Returns:
             dict: Information about the extraction.
         """
-        try:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
-            extract_folder = os.path.join(script_dir, "extracted_version", datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
-            os.makedirs(extract_folder, exist_ok=True)
-            with zipfile.ZipFile(zip_file, 'r') as zip_ref:
-                zip_ref.extractall(extract_folder)
-            return {'extract_folder': extract_folder}
-        except Exception as e:
-            logging.error("Failed to extract version from ZIP.", exc_info=True)
-            raise e  # Re-raise to be caught by the caller
+        return import_version(self.choose_project(), zip_file)
 
 if __name__ == '__main__':
     app = QApplication(sys.argv)
